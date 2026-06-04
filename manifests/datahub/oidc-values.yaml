@@ -1,0 +1,24 @@
+# Helm values override that wires the DataHub frontend to the Keycloak `datahub` realm.
+# Apply with:
+#   helm upgrade datahub datahub/datahub -n datahub -f manifests/datahub/oidc-values.yaml
+datahub-frontend:
+  extraEnvs:
+    - name: AUTH_OIDC_ENABLED
+      value: "true"
+    - name: AUTH_OIDC_CLIENT_ID
+      value: "datahub"
+    - name: AUTH_OIDC_CLIENT_SECRET
+      value: "J9kVc2pXq7mNbR4tLw8sZ3yHf6dG1aE"
+    # Discovery is fetched server-side via the in-cluster service. Thanks to Keycloak's
+    # backchannel-dynamic hostname, this returns a browser-reachable authorization
+    # endpoint (localhost:8085) and pod-reachable token/jwks endpoints (the service).
+    - name: AUTH_OIDC_DISCOVERY_URI
+      value: "http://keycloak-service.keycloak:8080/realms/datahub/.well-known/openid-configuration"
+    # Browser-facing base URL of the DataHub frontend (the OIDC redirect target).
+    - name: AUTH_OIDC_BASE_URL
+      value: "http://localhost:9002"
+    # Auto-create DataHub groups from the `groups` claim and sync membership.
+    - name: AUTH_OIDC_EXTRACT_GROUPS_ENABLED
+      value: "true"
+    - name: AUTH_OIDC_GROUPS_CLAIM
+      value: "groups"

@@ -1,0 +1,41 @@
+apiVersion: k8s.keycloak.org/v2beta1
+kind: KeycloakRealmImport
+metadata:
+  name: datahub-marketing
+  namespace: keycloak
+spec:
+  keycloakCRName: keycloak
+  realm:
+    realm: datahub-marketing
+    enabled: true
+    displayName: "DataHub Domain - Marketing"
+    groups:
+      - name: Marketing
+    # Confidential client the `datahub` realm uses (as an OIDC IdP) to broker logins
+    # from this realm. The redirect URI is the broker endpoint in the datahub realm.
+    clients:
+      - clientId: broker-datahub
+        name: "DataHub Broker"
+        enabled: true
+        protocol: openid-connect
+        publicClient: false
+        secret: "mkt-broker-secret-7Hd2Kp9Lq"
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        redirectUris:
+          - "http://localhost:8085/realms/datahub/broker/datahub-marketing/endpoint"
+        webOrigins:
+          - "http://localhost:8085"
+    users:
+      - username: mkt-user
+        enabled: true
+        email: mkt-user@example.com
+        emailVerified: true
+        firstName: Marketing
+        lastName: User
+        credentials:
+          - type: password
+            value: "password"
+            temporary: false
+        groups:
+          - "/Marketing"

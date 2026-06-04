@@ -1,0 +1,41 @@
+apiVersion: k8s.keycloak.org/v2beta1
+kind: KeycloakRealmImport
+metadata:
+  name: datahub-analytics
+  namespace: keycloak
+spec:
+  keycloakCRName: keycloak
+  realm:
+    realm: datahub-analytics
+    enabled: true
+    displayName: "DataHub Domain - Analytics"
+    groups:
+      - name: Analytics
+    # Confidential client the `datahub` realm uses (as an OIDC IdP) to broker logins
+    # from this realm. The redirect URI is the broker endpoint in the datahub realm.
+    clients:
+      - clientId: broker-datahub
+        name: "DataHub Broker"
+        enabled: true
+        protocol: openid-connect
+        publicClient: false
+        secret: "ana-broker-secret-3Fg8Rt5Yw"
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        redirectUris:
+          - "http://localhost:8085/realms/datahub/broker/datahub-analytics/endpoint"
+        webOrigins:
+          - "http://localhost:8085"
+    users:
+      - username: analytics-user
+        enabled: true
+        email: analytics-user@example.com
+        emailVerified: true
+        firstName: Analytics
+        lastName: User
+        credentials:
+          - type: password
+            value: "password"
+            temporary: false
+        groups:
+          - "/Analytics"

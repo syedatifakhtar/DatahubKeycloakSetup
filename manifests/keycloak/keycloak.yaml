@@ -17,11 +17,16 @@ spec:
       name: keycloak-db-secret
       key: password
   # Local-dev settings: serve plain HTTP (TLS terminated nowhere, accessed via port-forward),
-  # relax hostname checks, and skip the Ingress the operator would otherwise create.
+  # and skip the Ingress the operator would otherwise create.
   http:
     httpEnabled: true
+  # Frontchannel (browser-facing) URLs use a fixed localhost:8085 hostname so the
+  # authorization endpoint + issuer are reachable through the port-forward. Backchannel
+  # URLs (token/jwks/userinfo) are resolved dynamically from the request host, so the
+  # in-cluster DataHub frontend can call them via keycloak-service.keycloak:8080.
   hostname:
-    strict: false
+    hostname: http://localhost:8085
+    backchannelDynamic: true
   ingress:
     enabled: false
   resources:
