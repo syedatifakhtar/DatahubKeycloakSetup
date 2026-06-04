@@ -20,9 +20,50 @@ users authenticate against Keycloak and DataHub trusts Keycloak-issued OIDC toke
 - Docker Desktop, with the VM memory raised to **at least 12 GB** (Settings -> Resources).
   The cluster below requests 12 GB, so the Docker VM must have that plus overhead.
 - `kubectl` (bundled with Docker Desktop, or `brew install kubectl`).
+- `make`, `helm`, `minikube`, `tmux`, and `jq` — the [`Makefile`](Makefile) and its
+  scripts use them (`brew install make helm minikube tmux jq`). Steps 1–2 below also
+  cover installing minikube/helm.
+- Python 3 (preinstalled on macOS) for the seed script and integration tests — no
+  third-party packages required (pure standard library).
 - Admin access to configure both DataHub and Keycloak.
 
-## Setup Steps
+## Quick start
+
+The whole stack is automated by the [`Makefile`](Makefile). Once you have a cluster
+(steps 1–2 below), bring everything up and verify it with a handful of targets:
+
+```bash
+minikube start --driver=docker --memory=12288 --cpus=4   # provision the cluster (step 2)
+
+make up        # install ArgoCD + Keycloak (operator, realms, brokering) + DataHub
+make forward   # open the four port-forwards in tmux
+make seed      # create domains, data products, datasets, and edit-only policies
+make test      # smoke + integration tests (idempotency, brokering, enforcement)
+```
+
+Run `make help` to list every target:
+
+| Target | Action |
+| ------ | ------ |
+| `make up` | Bring up ArgoCD, Keycloak, and DataHub (idempotent). |
+| `make down` | Force-clear the `datahub` / `keycloak` / `argocd` namespaces. |
+| `make forward` / `make stop-forward` | Open / kill the four `kubectl` port-forwards (tmux). |
+| `make seed` | Populate DataHub domains, data products, datasets, and edit-only policies. |
+| `make brokering` | Apply Keycloak identity brokering to already-running realms. |
+| `make smoke` / `make integration` / `make test` | Run the smoke / integration / full test suites. |
+| `make verify` | `forward` + `seed` + `test` against a running cluster. |
+| `make rebuild` | Full destructive cycle: `down` → `up` → `forward` → `seed` → `test`. |
+
+> **`make up` is idempotent in end-state** — re-running converges the cluster back to a
+> healthy state without data loss (PVCs/secrets/realms persist). It is *not* a literal
+> no-op: each `helm upgrade` rolls the DataHub GMS deployment and restarts the Bitnami
+> Kafka pod. Because a `kubectl port-forward` to a service pins to one pod, re-run
+> `make forward` after `make up` before hitting the HTTP endpoints.
+
+The sections below walk through the same setup **manually**, explaining what each
+target does under the hood and why.
+
+## Setup in detail (manual walkthrough)
 
 ### 1. Install minikube and helm
 
@@ -278,6 +319,9 @@ kubectl rollout status deployment/datahub-datahub-frontend -n datahub --timeout=
 
 #### 9d. Verify SSO end-to-end
 
+`make smoke` automates these checks (realm discovery, frontend/GMS HTTP, and the
+`/sso` → Keycloak redirect). To run them by hand:
+
 ```bash
 # (re-establish port-forwards if any dropped)
 kubectl port-forward service/keycloak-service        -n keycloak 8085:8080 --address 127.0.0.1 &
@@ -343,7 +387,7 @@ There are two ways to apply this, depending on whether the realms already exist:
   (needs the Keycloak port-forward from [step 6](#6-access-keycloak-on-port-8085)):
 
   ```bash
-  manifests/keycloak/apply-brokering.sh
+  make brokering   # wraps: manifests/keycloak/apply-brokering.sh
   ```
 
   It reads the bootstrap admin from the `keycloak-initial-admin` secret and creates
@@ -359,10 +403,10 @@ Domain** buttons next to the username/password form. Signing in as `mkt-user` /
 #### 10b. DataHub domains, data products, and sample datasets
 
 A single seed script provisions the DataHub-side objects. With the frontend (9002)
-and GMS (8090) port-forwards up, run:
+and GMS (8090) port-forwards up (`make forward`), run:
 
 ```bash
-python3 manifests/datahub/seed_datahub.py
+make seed        # wraps: python3 manifests/datahub/seed_datahub.py
 ```
 
 It is pure-stdlib and idempotent. It logs in (default `datahub` / `datahub`,
@@ -398,7 +442,7 @@ docs / column / lineage privileges. This works as a *restriction* because **no
 default policy grants entity edit to all users** — the only all-user policies that
 ship are view / base-platform — so these three policies are what gate write access.
 
-**Verified end-to-end:**
+**Verified end-to-end** (all asserted by `make integration`):
 
 - *Brokered group claim* — logging in through each domain realm yields
   `groups=['Marketing']` / `groups=['Analytics']` in the issued token.
@@ -440,6 +484,7 @@ These were intentionally deferred:
 > [step 10](#10-domains-brokering-and-per-domain-access)). Brokered users land in the
 > matching `Marketing` / `Analytics` group and can edit only their own domain's assets.
 >
-> **Note:** all endpoints are exposed via `kubectl port-forward`, which only lives
-> as long as the command runs. Re-run the relevant `port-forward` command if a tunnel drops.
+> **Note:** all endpoints are exposed via `kubectl port-forward` (opened by
+> `make forward`), which only lives as long as the command runs. Re-run `make forward`
+> if a tunnel drops or after `make up` rolls a pod; stop them with `make stop-forward`.
 > All passwords here are intentionally **dev-only** — do not reuse this setup in production.
