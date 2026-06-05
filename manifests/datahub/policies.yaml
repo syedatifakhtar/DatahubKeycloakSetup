@@ -3,8 +3,9 @@
 # Model: keep DataHub's default "all users may VIEW everything" and restrict only EDIT.
 # Each policy grants the edit set below to a group, scoped to a domain (or all domains
 # for platform admins). The seed is idempotent — a policy whose `name` already exists
-# is left untouched. Each policy's `resources` block is passed verbatim as the GraphQL
-# PolicyUpdateInput.resources, and `groups` become the policy's actor group URNs.
+# is left untouched. A METADATA policy's `resources` block is passed verbatim as the
+# GraphQL PolicyUpdateInput.resources; PLATFORM policies (platform-level capabilities
+# like creating domains) omit `resources` entirely. `groups` become the actor group URNs.
 
 # Privileges that together amount to "can edit this entity". No view privileges —
 # viewing all entities stays globally allowed (the edit-only access model). Applied to
@@ -61,3 +62,17 @@ policies:
       - "urn:li:corpGroup:platform-admins"
     resources:
       allResources: true
+
+  # Platform-level (no resources): lets platform-admins create/edit domains and mint
+  # personal access tokens for programmatic access. Deliberately NOT a DataHub admin:
+  # it grants no MANAGE_POLICIES / MANAGE_USERS_AND_GROUPS.
+  - name: "Platform Admins - manage domains"
+    description: "platform-admins group may create and manage domains and generate personal access tokens."
+    type: PLATFORM
+    state: ACTIVE
+    groups:
+      - "urn:li:corpGroup:platform-admins"
+    privileges:
+      - MANAGE_DOMAINS
+      - CREATE_DOMAINS
+      - GENERATE_PERSONAL_ACCESS_TOKENS

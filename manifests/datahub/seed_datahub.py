@@ -209,10 +209,11 @@ def create_policies():
         if name in existing:
             print(f"[skip] policy '{name}' already exists")
             continue
+        # METADATA policies carry a `resources` filter; PLATFORM policies have none.
         gql("mutation($i:PolicyUpdateInput!){ createPolicy(input:$i) }",
             {"i": {"type": p.get("type", "METADATA"), "name": name,
                    "state": p.get("state", "ACTIVE"), "description": p.get("description", ""),
-                   "resources": p["resources"], "privileges": p.get("privileges", EDIT_PRIVILEGES),
+                   "resources": p.get("resources"), "privileges": p.get("privileges", EDIT_PRIVILEGES),
                    "actors": {"groups": p.get("groups", []), "users": p.get("users", []),
                               "resourceOwners": False, "allUsers": False, "allGroups": False}}})
         print(f"[ok]   policy '{name}'")

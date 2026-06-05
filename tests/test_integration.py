@@ -6,7 +6,9 @@ Verifies, against a running cluster (with `make forward` port-forwards up):
   * the seeded domains / data products / datasets / edit-only policies are present;
   * Keycloak identity brokering yields the right group claim per domain realm;
   * the edit-only access model is enforced end-to-end (own-domain edit allowed,
-    cross-domain edit denied) for each brokered domain user.
+    cross-domain edit denied) for each brokered domain user;
+  * a platform admin (pa-user) can mint a personal access token and use it to
+    create/delete domains, yet is not a DataHub admin (no policy/identity mgmt).
 
 This test file itself uses only the standard library, but it shells out to the seed
 script (which needs PyYAML), so run it through the uv-managed env:
@@ -21,6 +23,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 import unittest
 import urllib.parse
 import urllib.request
@@ -36,6 +39,12 @@ CLIENT_ID = "datahub"
 CLIENT_SECRET = "J9kVc2pXq7mNbR4tLw8sZ3yHf6dG1aE"
 REDIRECT_URI = f"{FE}/callback/oidc"
 
+# Platform admin: a native datahub-realm user in the platform-admins group. Logs in via
+# direct (non-brokered) SSO; JIT-provisions to this email-based corpuser URN.
+PA_USER = "pa-user"
+PA_PASS = "password"
+PA_URN = "urn:li:corpuser:pa-user@example.com"
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEED = os.path.join(REPO_ROOT, "manifests", "datahub", "seed_datahub.py")
 
@@ -47,6 +56,7 @@ EXPECTED_POLICIES = {
     "Marketing - edit own domain",
     "Analytics - edit own domain",
     "Platform Admins - edit all domains",
+    "Platform Admins - manage domains",
 }
 
 
@@ -195,6 +205,54 @@ def brokered_login_to_datahub(idp_alias, username, password):
     return op
 
 
+def sso_login_to_datahub(username, password):
+    """Direct (non-brokered) DataHub SSO login against the datahub realm; returns an
+    authenticated opener. JIT-provisions a native datahub-realm user (e.g. pa-user)
+    into their datahub-realm groups (platform-admins) on first login."""
+    op, cj = _opener()
+    url, html = _get(op, f"{FE}/sso")  # follows the redirect to the datahub-realm login page
+    action, hidden = _login_form(html)
+    assert action, f"{username}: no datahub-realm login form"
+    url, html = _post(op, action, {**hidden, "username": username, "password": password, "credentialId": ""})
+    for _ in range(4):
+        if url.startswith(FE):
+            break
+        action, hidden = _login_form(html)
+        if not action:
+            break
+        url, html = _post(op, action, hidden)
+    names = {c.name for c in cj}
+    assert {"PLAY_SESSION", "actor"} & names, f"{username}: no DataHub session cookie (cookies={names})"
+    return op
+
+
+def mint_pat(op, actor_urn, name):
+    """Mint a personal access token for `actor_urn` using the (cookie-authenticated)
+    session in `op`. The session's user must hold GENERATE_PERSONAL_ACCESS_TOKENS."""
+    res = gql(op, "mutation($i:CreateAccessTokenInput!){ createAccessToken(input:$i){ accessToken } }",
+              {"i": {"type": "PERSONAL", "actorUrn": actor_urn, "duration": "ONE_HOUR", "name": name}})
+    errs = res.get("errors") or []
+    assert not errs, f"mint PAT for {actor_urn} failed: {errs}"
+    return res["data"]["createAccessToken"]["accessToken"]
+
+
+def gql_bearer(token, query, variables=None):
+    """GraphQL against GMS directly, authenticated with a PAT bearer token (the
+    programmatic-access path, distinct from the frontend cookie session)."""
+    body = json.dumps({"query": query, "variables": variables or {}}).encode()
+    r = urllib.request.urlopen(urllib.request.Request(
+        f"{GMS}/api/graphql", data=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"}), timeout=30)
+    return json.loads(r.read())
+
+
+def _me_with_token(token):
+    res = gql_bearer(token, "query{ me{ corpUser{ urn } platformPrivileges{ "
+                            "managePolicies manageIdentities manageDomains createDomains "
+                            "generatePersonalAccessTokens } } }")
+    return (res.get("data") or {}).get("me") or {}
+
+
 def _get_editable_desc(op, urn):
     d = gql(op, "query($u:String!){ dataset(urn:$u){ editableProperties{ description } } }", {"u": urn})
     return ((d.get("data") or {}).get("dataset") or {}).get("editableProperties", {}) or {}
@@ -280,6 +338,61 @@ class EnforcementTests(unittest.TestCase):
 
     def test_analytics_user(self):
         self._check("datahub-analytics", "analytics-user", ANA_DS, MKT_DS)
+
+
+class PlatformAdminTokenTests(unittest.TestCase):
+    """A platform admin (pa-user) logs in via direct SSO, mints a personal access token,
+    and uses it for programmatic access. Verifies the PAT can create/delete domains
+    (granted by the platform-admins policy) but is NOT a DataHub admin."""
+
+    @classmethod
+    def setUpClass(cls):
+        op = sso_login_to_datahub(PA_USER, PA_PASS)
+        cls.token = mint_pat(op, PA_URN, "integration-test-pat")
+        # The platform-admins policy may have just been (re)created by the seed, and
+        # DataHub refreshes its policy cache on an interval — wait until the granted
+        # privilege is actually live before asserting on it.
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            if (_me_with_token(cls.token).get("platformPrivileges") or {}).get("manageDomains"):
+                break
+            time.sleep(5)
+
+    def test_1_token_creates_and_deletes_domain(self):
+        dom_id = f"it-tmp-{secrets.token_hex(4)}"
+        res = gql_bearer(self.token, "mutation($i:CreateDomainInput!){ createDomain(input:$i) }",
+                         {"i": {"id": dom_id, "name": dom_id,
+                                "description": "temporary domain (integration test)"}})
+        errs = res.get("errors") or []
+        self.assertFalse(errs, f"createDomain via PAT failed: {errs}")
+        urn = (res.get("data") or {}).get("createDomain")
+        self.assertTrue(urn, "createDomain via PAT returned no urn")
+        res2 = gql_bearer(self.token, "mutation($u:String!){ deleteDomain(urn:$u) }", {"u": urn})
+        errs2 = res2.get("errors") or []
+        self.assertFalse(errs2, f"deleteDomain via PAT failed: {errs2}")
+        self.assertTrue((res2.get("data") or {}).get("deleteDomain"), "deleteDomain did not return true")
+
+    def test_2_token_is_platform_admin_not_datahub_admin(self):
+        me = _me_with_token(self.token)
+        self.assertEqual((me.get("corpUser") or {}).get("urn"), PA_URN, "PAT did not resolve to pa-user")
+        pp = me.get("platformPrivileges") or {}
+        # Granted by the "Platform Admins - manage domains" policy.
+        self.assertTrue(pp.get("manageDomains"), "pa-user should be able to manage domains")
+        self.assertTrue(pp.get("createDomains"), "pa-user should be able to create domains")
+        self.assertTrue(pp.get("generatePersonalAccessTokens"), "pa-user should be able to generate PATs")
+        # NOT a DataHub admin: no policy/identity management.
+        self.assertFalse(pp.get("managePolicies"), "pa-user must NOT manage policies (DataHub admin)")
+        self.assertFalse(pp.get("manageIdentities"), "pa-user must NOT manage users/groups (DataHub admin)")
+        # And an admin-only action (creating a policy) is actively denied.
+        denied = gql_bearer(self.token, "mutation($i:PolicyUpdateInput!){ createPolicy(input:$i) }",
+                            {"i": {"type": "PLATFORM", "name": f"it-should-fail-{secrets.token_hex(4)}",
+                                   "state": "ACTIVE", "description": "should be denied",
+                                   "privileges": ["MANAGE_POLICIES"],
+                                   "actors": {"users": [], "groups": [], "resourceOwners": False,
+                                              "allUsers": False, "allGroups": False}}})
+        self.assertIsNone((denied.get("data") or {}).get("createPolicy"),
+                          "pa-user must NOT be able to create policies")
+        self.assertTrue(denied.get("errors"), "createPolicy by pa-user should be denied")
 
 
 if __name__ == "__main__":
