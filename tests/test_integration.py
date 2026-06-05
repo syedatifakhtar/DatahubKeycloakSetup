@@ -8,8 +8,9 @@ Verifies, against a running cluster (with `make forward` port-forwards up):
   * the edit-only access model is enforced end-to-end (own-domain edit allowed,
     cross-domain edit denied) for each brokered domain user.
 
-Pure standard library; no third-party deps. Run via `make integration` or directly:
-    python3 tests/test_integration.py
+This test file itself uses only the standard library, but it shells out to the seed
+script (which needs PyYAML), so run it through the uv-managed env:
+    make integration            # or: uv run python tests/test_integration.py
 """
 import base64
 import hashlib

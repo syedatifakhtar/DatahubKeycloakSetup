@@ -12,7 +12,9 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-PYTHON ?= python3
+# `uv run` ensures the venv exists and has the deps (PyYAML) from pyproject.toml before
+# running. Override with e.g. `make seed PYTHON=python3` if you manage the env yourself.
+PYTHON ?= uv run python
 SEED    := manifests/datahub/seed_datahub.py
 
 PF_SESSIONS := pf-argocd pf-keycloak pf-gms pf-frontend
@@ -26,13 +28,13 @@ help: ## Show this help
 	  | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
 up: ## Bring up ArgoCD, Keycloak, DataHub (idempotent)
-	./startup.sh
+	./scripts/startup.sh
 
 down: ## Force-clear the datahub/keycloak/argocd namespaces
-	./tear-down.sh
+	./scripts/tear-down.sh
 
 forward: ## Open the four kubectl port-forwards in tmux
-	./port-forward.sh
+	./scripts/port-forward.sh
 
 stop-forward: ## Kill the port-forward tmux sessions
 	@for s in $(PF_SESSIONS); do \

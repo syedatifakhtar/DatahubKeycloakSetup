@@ -1,0 +1,74 @@
+# DataHub catalog entities seeded by seed_datahub.py.
+#
+# Edit this file to change the demo catalog — the seed script reads it verbatim and
+# is idempotent (re-running skips anything that already exists). URNs are derived
+# from the ids here: domain -> urn:li:domain:<id>, group -> urn:li:corpGroup:<id>,
+# data product -> urn:li:dataProduct:<id>, dataset -> urn:li:dataset:(...,<table>,PROD).
+
+domains:
+  - id: marketing
+    name: Marketing
+    description: "Marketing domain - campaigns, ad spend, and lead generation data."
+  - id: analytics
+    name: Analytics
+    description: "Analytics domain - product, behavioral, and engagement data."
+
+# Groups are pre-created so the access policies bind to a real group URN. OIDC login
+# (JIT provisioning) later populates their membership from the Keycloak groups claim,
+# so these ids must match the bare-name group claims Keycloak emits.
+groups:
+  - id: Marketing
+    name: Marketing
+    description: "Marketing domain users."
+  - id: Analytics
+    name: Analytics
+    description: "Analytics domain users."
+  - id: platform-admins
+    name: platform-admins
+    description: "Platform administrators - edit access across all domains."
+
+data_products:
+  - id: campaign-performance
+    domain: marketing
+    name: "Campaign Performance"
+    description: "Cross-channel campaign metrics and ROI."
+  - id: lead-funnel
+    domain: marketing
+    name: "Lead Funnel"
+    description: "Lead capture and conversion funnel."
+  - id: product-analytics
+    domain: analytics
+    name: "Product Analytics"
+    description: "Product usage and feature adoption."
+  - id: user-engagement
+    domain: analytics
+    name: "User Engagement"
+    description: "Sessions, retention, and engagement metrics."
+
+# Datasets are emitted to GMS as Snowflake tables (PROD) and assigned to a domain and
+# a data product. Optional per-dataset `platform` / `env` keys override the defaults.
+datasets:
+  - table: marketing_db.campaigns
+    domain: marketing
+    product: campaign-performance
+    description: "Per-campaign delivery and spend facts."
+  - table: marketing_db.ad_spend
+    domain: marketing
+    product: campaign-performance
+    description: "Daily ad spend by channel."
+  - table: marketing_db.leads
+    domain: marketing
+    product: lead-funnel
+    description: "Inbound leads and their source attribution."
+  - table: analytics_db.events
+    domain: analytics
+    product: product-analytics
+    description: "Raw product clickstream events."
+  - table: analytics_db.sessions
+    domain: analytics
+    product: user-engagement
+    description: "Sessionized user activity."
+  - table: analytics_db.funnel
+    domain: analytics
+    product: user-engagement
+    description: "Step-by-step conversion funnel."

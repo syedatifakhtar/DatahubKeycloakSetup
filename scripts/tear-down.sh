@@ -9,7 +9,7 @@
 # Cluster-scoped Keycloak CRDs are intentionally left in place (startup.sh re-applies them
 # idempotently). Requires: kubectl, helm, jq. Best-effort throughout (never aborts early).
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."   # repo root (this script lives in scripts/)
 
 NAMESPACES=(datahub keycloak argocd)
 

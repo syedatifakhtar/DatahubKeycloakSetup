@@ -2,15 +2,17 @@
 """Seed this DataHub instance with the Marketing/Analytics domains, their data
 products, sample datasets, and the edit-only domain access policies.
 
-Pure standard library (no `acryl-datahub` needed) so it runs on any Python 3.x
-without installing wheels. It talks to:
+The catalog entities and access policies are defined in sibling config files
+(`entities.yaml`, `policies.yaml`); this script just applies them. It avoids the
+heavy `acryl-datahub` SDK/CLI and talks to the APIs directly:
   * the frontend GraphQL API (cookie auth) for domains/data products/policies, and
   * GMS OpenAPI v3 (bearer-token auth) for emitting datasets.
 
-The script is idempotent: re-running skips objects that already exist.
+Requires PyYAML (managed by uv — see pyproject.toml). The script is idempotent:
+re-running skips objects that already exist.
 
 Usage:
-    python3 seed_datahub.py
+    uv run python seed_datahub.py        # or: make seed
 
 Environment overrides (defaults target the local port-forwards):
     DATAHUB_FRONTEND   default http://localhost:9002
@@ -24,71 +26,40 @@ import os
 import urllib.error
 import urllib.request
 
+import yaml
+
 FRONTEND = os.environ.get("DATAHUB_FRONTEND", "http://localhost:9002").rstrip("/")
 GMS = os.environ.get("DATAHUB_GMS", "http://localhost:8090").rstrip("/")
 USER = os.environ.get("DATAHUB_USER", "datahub")
 PASS = os.environ.get("DATAHUB_PASS", "datahub")
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_yaml(name):
+    path = os.path.join(HERE, name)
+    try:
+        with open(path) as fh:
+            return yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        raise SystemExit(f"config file not found: {path}")
+    except yaml.YAMLError as exc:
+        raise SystemExit(f"invalid YAML in {path}: {exc}")
+
+
+# Catalog entities and access policies live in sibling YAML config files.
+_entities = _load_yaml("entities.yaml")
+_policies_cfg = _load_yaml("policies.yaml")
+
+DOMAINS = _entities.get("domains", [])
+GROUPS = _entities.get("groups", [])
+DATA_PRODUCTS = _entities.get("data_products", [])
+DATASETS = _entities.get("datasets", [])
+
 # Privileges that together amount to "can edit this entity" (no view privileges:
 # viewing all entities stays globally allowed, per the edit-only access model).
-EDIT_PRIVILEGES = [
-    "EDIT_ENTITY",
-    "EDIT_ENTITY_TAGS",
-    "EDIT_ENTITY_GLOSSARY_TERMS",
-    "EDIT_ENTITY_OWNERS",
-    "EDIT_ENTITY_DOCS",
-    "EDIT_ENTITY_DOC_LINKS",
-    "EDIT_ENTITY_STATUS",
-    "EDIT_ENTITY_PROPERTIES",
-    "EDIT_DEPRECATION_PRIVILEGE",
-    "EDIT_DATASET_COL_DESCRIPTION",
-    "EDIT_DATASET_COL_TAGS",
-    "EDIT_DATASET_COL_GLOSSARY_TERMS",
-    "EDIT_LINEAGE",
-]
-
-DOMAINS = [
-    {"id": "marketing", "name": "Marketing",
-     "description": "Marketing domain - campaigns, ad spend, and lead generation data."},
-    {"id": "analytics", "name": "Analytics",
-     "description": "Analytics domain - product, behavioral, and engagement data."},
-]
-
-# Groups are pre-created so the policies below bind to a real group URN. OIDC login
-# (JIT provisioning) later populates their membership from the Keycloak groups claim.
-GROUPS = [
-    {"id": "Marketing", "name": "Marketing", "description": "Marketing domain users."},
-    {"id": "Analytics", "name": "Analytics", "description": "Analytics domain users."},
-    {"id": "platform-admins", "name": "platform-admins",
-     "description": "Platform administrators - edit access across all domains."},
-]
-
-DATA_PRODUCTS = [
-    {"id": "campaign-performance", "domain": "marketing", "name": "Campaign Performance",
-     "description": "Cross-channel campaign metrics and ROI."},
-    {"id": "lead-funnel", "domain": "marketing", "name": "Lead Funnel",
-     "description": "Lead capture and conversion funnel."},
-    {"id": "product-analytics", "domain": "analytics", "name": "Product Analytics",
-     "description": "Product usage and feature adoption."},
-    {"id": "user-engagement", "domain": "analytics", "name": "User Engagement",
-     "description": "Sessions, retention, and engagement metrics."},
-]
-
-# name -> snowflake table; assigned to a domain and (optionally) a data product.
-DATASETS = [
-    {"table": "marketing_db.campaigns", "domain": "marketing", "product": "campaign-performance",
-     "description": "Per-campaign delivery and spend facts."},
-    {"table": "marketing_db.ad_spend", "domain": "marketing", "product": "campaign-performance",
-     "description": "Daily ad spend by channel."},
-    {"table": "marketing_db.leads", "domain": "marketing", "product": "lead-funnel",
-     "description": "Inbound leads and their source attribution."},
-    {"table": "analytics_db.events", "domain": "analytics", "product": "product-analytics",
-     "description": "Raw product clickstream events."},
-    {"table": "analytics_db.sessions", "domain": "analytics", "product": "user-engagement",
-     "description": "Sessionized user activity."},
-    {"table": "analytics_db.funnel", "domain": "analytics", "product": "user-engagement",
-     "description": "Step-by-step conversion funnel."},
-]
+EDIT_PRIVILEGES = _policies_cfg.get("edit_privileges", [])
+POLICIES = _policies_cfg.get("policies", [])
 
 _cookies = http.cookiejar.CookieJar()
 _opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cookies))
@@ -195,11 +166,15 @@ def dataset_urn(table, platform="snowflake", env="PROD"):
     return f"urn:li:dataset:(urn:li:dataPlatform:{platform},{table},{env})"
 
 
+def ds_urn(ds):
+    return dataset_urn(ds["table"], ds.get("platform", "snowflake"), ds.get("env", "PROD"))
+
+
 def emit_datasets(token):
     payload = []
     for ds in DATASETS:
         payload.append({
-            "urn": dataset_urn(ds["table"]),
+            "urn": ds_urn(ds),
             "datasetProperties": {"value": {"name": ds["table"], "description": ds["description"]}},
             "domains": {"value": {"domains": [f"urn:li:domain:{ds['domain']}"]}},
             "subTypes": {"value": {"typeNames": ["Table"]}},
@@ -214,7 +189,8 @@ def link_assets():
     # Group datasets under their data product.
     by_product = {}
     for ds in DATASETS:
-        by_product.setdefault(ds["product"], []).append(dataset_urn(ds["table"]))
+        if ds.get("product"):
+            by_product.setdefault(ds["product"], []).append(ds_urn(ds))
     for product_id, urns in by_product.items():
         gql("mutation($i:BatchSetDataProductInput!){ batchSetDataProduct(input:$i) }",
             {"i": {"dataProductUrn": f"urn:li:dataProduct:{product_id}", "resourceUrns": urns}})
@@ -226,36 +202,20 @@ def existing_policy_names():
     return {p["name"] for p in data["listPolicies"]["policies"]}
 
 
-def create_policy(name, description, resources, group_urns, existing):
-    if name in existing:
-        print(f"[skip] policy '{name}' already exists")
-        return
-    gql("mutation($i:PolicyUpdateInput!){ createPolicy(input:$i) }",
-        {"i": {"type": "METADATA", "name": name, "state": "ACTIVE", "description": description,
-               "resources": resources, "privileges": EDIT_PRIVILEGES,
-               "actors": {"groups": group_urns, "users": [], "resourceOwners": False,
-                          "allUsers": False, "allGroups": False}}})
-    print(f"[ok]   policy '{name}'")
-
-
 def create_policies():
     existing = existing_policy_names()
-    for d in DOMAINS:
-        create_policy(
-            name=f"{d['name']} - edit own domain",
-            description=f"{d['name']} group may edit only entities in the {d['name']} domain.",
-            resources={"filter": {"criteria": [
-                {"field": "DOMAIN", "values": [f"urn:li:domain:{d['id']}"], "condition": "EQUALS"}]}},
-            group_urns=[f"urn:li:corpGroup:{d['name']}"],
-            existing=existing,
-        )
-    create_policy(
-        name="Platform Admins - edit all domains",
-        description="platform-admins group may edit entities across every domain.",
-        resources={"allResources": True},
-        group_urns=["urn:li:corpGroup:platform-admins"],
-        existing=existing,
-    )
+    for p in POLICIES:
+        name = p["name"]
+        if name in existing:
+            print(f"[skip] policy '{name}' already exists")
+            continue
+        gql("mutation($i:PolicyUpdateInput!){ createPolicy(input:$i) }",
+            {"i": {"type": p.get("type", "METADATA"), "name": name,
+                   "state": p.get("state", "ACTIVE"), "description": p.get("description", ""),
+                   "resources": p["resources"], "privileges": p.get("privileges", EDIT_PRIVILEGES),
+                   "actors": {"groups": p.get("groups", []), "users": p.get("users", []),
+                              "resourceOwners": False, "allUsers": False, "allGroups": False}}})
+        print(f"[ok]   policy '{name}'")
 
 
 def main():

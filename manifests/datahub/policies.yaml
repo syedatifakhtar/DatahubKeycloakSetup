@@ -1,0 +1,63 @@
+# Edit-only domain access policies seeded by seed_datahub.py.
+#
+# Model: keep DataHub's default "all users may VIEW everything" and restrict only EDIT.
+# Each policy grants the edit set below to a group, scoped to a domain (or all domains
+# for platform admins). The seed is idempotent — a policy whose `name` already exists
+# is left untouched. Each policy's `resources` block is passed verbatim as the GraphQL
+# PolicyUpdateInput.resources, and `groups` become the policy's actor group URNs.
+
+# Privileges that together amount to "can edit this entity". No view privileges —
+# viewing all entities stays globally allowed (the edit-only access model). Applied to
+# every policy below unless a policy overrides it with its own `privileges` list.
+edit_privileges:
+  - EDIT_ENTITY
+  - EDIT_ENTITY_TAGS
+  - EDIT_ENTITY_GLOSSARY_TERMS
+  - EDIT_ENTITY_OWNERS
+  - EDIT_ENTITY_DOCS
+  - EDIT_ENTITY_DOC_LINKS
+  - EDIT_ENTITY_STATUS
+  - EDIT_ENTITY_PROPERTIES
+  - EDIT_DEPRECATION_PRIVILEGE
+  - EDIT_DATASET_COL_DESCRIPTION
+  - EDIT_DATASET_COL_TAGS
+  - EDIT_DATASET_COL_GLOSSARY_TERMS
+  - EDIT_LINEAGE
+
+policies:
+  - name: "Marketing - edit own domain"
+    description: "Marketing group may edit only entities in the Marketing domain."
+    type: METADATA
+    state: ACTIVE
+    groups:
+      - "urn:li:corpGroup:Marketing"
+    resources:
+      filter:
+        criteria:
+          - field: DOMAIN
+            values:
+              - "urn:li:domain:marketing"
+            condition: EQUALS
+
+  - name: "Analytics - edit own domain"
+    description: "Analytics group may edit only entities in the Analytics domain."
+    type: METADATA
+    state: ACTIVE
+    groups:
+      - "urn:li:corpGroup:Analytics"
+    resources:
+      filter:
+        criteria:
+          - field: DOMAIN
+            values:
+              - "urn:li:domain:analytics"
+            condition: EQUALS
+
+  - name: "Platform Admins - edit all domains"
+    description: "platform-admins group may edit entities across every domain."
+    type: METADATA
+    state: ACTIVE
+    groups:
+      - "urn:li:corpGroup:platform-admins"
+    resources:
+      allResources: true

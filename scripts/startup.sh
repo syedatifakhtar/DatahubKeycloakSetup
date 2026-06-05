@@ -12,7 +12,7 @@
 #
 # Requires: kubectl, helm. Run from anywhere (it cd's to the repo root).
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."   # repo root (this script lives in scripts/)
 
 KC_VER="${KC_VER:-26.6.3}"
 KC_BASE="https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/${KC_VER}/kubernetes"

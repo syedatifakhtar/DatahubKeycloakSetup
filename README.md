@@ -23,8 +23,10 @@ users authenticate against Keycloak and DataHub trusts Keycloak-issued OIDC toke
 - `make`, `helm`, `minikube`, `tmux`, and `jq` — the [`Makefile`](Makefile) and its
   scripts use them (`brew install make helm minikube tmux jq`). Steps 1–2 below also
   cover installing minikube/helm.
-- Python 3 (preinstalled on macOS) for the seed script and integration tests — no
-  third-party packages required (pure standard library).
+- [`uv`](https://docs.astral.sh/uv/) (`brew install uv`) — manages the Python environment
+  for the seed script and integration tests. `make seed` / `make integration` run under
+  `uv run`, which provisions a venv and the one Python dependency (PyYAML) from
+  `pyproject.toml` automatically; no manual `pip install` needed.
 - Admin access to configure both DataHub and Keycloak.
 
 ## Quick start
@@ -402,16 +404,19 @@ Domain** buttons next to the username/password form. Signing in as `mkt-user` /
 
 #### 10b. DataHub domains, data products, and sample datasets
 
-A single seed script provisions the DataHub-side objects. With the frontend (9002)
-and GMS (8090) port-forwards up (`make forward`), run:
+A single seed script provisions the DataHub-side objects from two declarative config
+files — [`entities.yaml`](manifests/datahub/entities.yaml) (domains, groups, data
+products, datasets) and [`policies.yaml`](manifests/datahub/policies.yaml) (the
+edit-only access policies). Edit those to change the catalog; the script just applies
+them. With the frontend (9002) and GMS (8090) port-forwards up (`make forward`), run:
 
 ```bash
-make seed        # wraps: python3 manifests/datahub/seed_datahub.py
+make seed        # wraps: uv run python manifests/datahub/seed_datahub.py
 ```
 
-It is pure-stdlib and idempotent. It logs in (default `datahub` / `datahub`,
-override with `DATAHUB_FRONTEND` / `DATAHUB_GMS` / `DATAHUB_USER` / `DATAHUB_PASS`),
-mints a short-lived access token, and creates:
+It is idempotent (re-running skips anything that already exists). It logs in (default
+`datahub` / `datahub`, override with `DATAHUB_FRONTEND` / `DATAHUB_GMS` / `DATAHUB_USER`
+/ `DATAHUB_PASS`), mints a short-lived access token, and creates:
 
 | Object        | What it makes                                                                                   |
 | ------------- | ----------------------------------------------------------------------------------------------- |

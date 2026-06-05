@@ -302,28 +302,34 @@ has logged in.
 
 ---
 
-## Decision 13 — Pure-stdlib seed script over the `acryl-datahub` SDK/CLI
+## Decision 13 — Config-driven API seed script over the `acryl-datahub` SDK/CLI
 
 **Status:** Accepted (dev-only)
 
 **Context.** The DataHub-side objects (domains, data products, datasets, groups, policies)
-need to be created repeatably.
+need to be created repeatably, and the *what* (which entities/policies) should be editable
+without touching the *how* (the API plumbing).
 
-**Decision.** A single **pure-standard-library Python** script
-([seed_datahub.py](manifests/datahub/seed_datahub.py)) that uses the frontend GraphQL API
-(cookie auth) for metadata/policies and GMS **OpenAPI v3** (bearer token) for datasets.
+**Decision.** A single small Python script
+([seed_datahub.py](manifests/datahub/seed_datahub.py)) applies declarative config files
+([entities.yaml](manifests/datahub/entities.yaml), [policies.yaml](manifests/datahub/policies.yaml))
+via the frontend GraphQL API (cookie auth) for metadata/policies and GMS **OpenAPI v3**
+(bearer token) for datasets. Its only third-party dependency is **PyYAML**, managed by
+`uv` (see [pyproject.toml](pyproject.toml)); the API calls themselves use the standard library.
 
 **Alternatives & tradeoffs.**
 
-| Option                     | Pros                                                                       | Cons                                                              |
-| -------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| **Stdlib script (chosen)** | No `pip install`; runs on any Python 3.x (avoids wheel/version issues); shows the exact API contract; idempotent | More verbose; we hand-handle auth, idempotency, and the entity-stub existence quirk |
-| `acryl-datahub` CLI/SDK    | Higher-level emitters; less boilerplate                                    | Extra dependency + venv; version-coupled to the server; obscures the underlying API |
-| Manual UI clicks           | No code                                                                    | Not repeatable; error-prone                                       |
+| Option                          | Pros                                                                       | Cons                                                              |
+| ------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **API script + YAML (chosen)**  | Entities/policies are declarative and editable on their own; shows the exact API contract; idempotent; one tiny, ubiquitous dependency (PyYAML) | We hand-handle auth, idempotency, and the entity-stub existence quirk; needs an env (`uv run`) for PyYAML |
+| `acryl-datahub` CLI/SDK         | Higher-level emitters; less boilerplate                                    | Heavy dependency tree; version-coupled to the server; obscures the underlying API |
+| Pure-stdlib (inline constants)  | Zero dependencies; runs on any Python 3.x                                  | Config baked into code — editing the catalog means editing the script |
+| Manual UI clicks                | No code                                                                    | Not repeatable; error-prone                                       |
 
-**Consequences.** The script is self-contained and portable, at the cost of more explicit
-plumbing (e.g. it must check `properties`/`exists` rather than trust the non-null
-entity-by-URN stubs DataHub returns).
+**Consequences.** The catalog and policies can be changed by editing YAML alone, and the
+script stays small. The cost is one dependency (PyYAML) — so the seed now runs under
+`uv run python` / `make seed` rather than a bare `python3` — plus the explicit plumbing to
+check `properties`/`exists` rather than trust the non-null entity-by-URN stubs DataHub returns.
 
 ---
 
@@ -365,6 +371,6 @@ flowchart TD
   D12["D12 JIT provisioning"] --> D11["D11 Group+domain policies"]
   D7 --> D11
   D10["D10 Edit-only restriction"] --> D11
-  D13["D13 Stdlib seed script"] --> D11
+  D13["D13 Config-driven seed script"] --> D11
   D14["D14 Dev secrets/HTTP"]
 ```
